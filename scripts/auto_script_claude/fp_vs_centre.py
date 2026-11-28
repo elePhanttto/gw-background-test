@@ -4,7 +4,7 @@ import numpy as np, pandas as pd
 from scipy import stats
 import matplotlib; matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from collect_campaign import background_metric, fp_csv_path   # 既存の関数を再利用
+from scripts.auto_script_claude.collect_campaign import background_metric, fp_csv_path   # 既存の関数を再利用
 
 FREE = ["chirp_mass", "mass_ratio", "luminosity_distance", "theta_jn"]
 A, B = "gauss_est", "real"

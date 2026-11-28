@@ -2,7 +2,7 @@
 # bgtest_func.py と同じディレクトリに置いて import してください
 #一部Claude製
 #
-# T先生の疑問「q-transformはphaseで結果が変わるか」を検証するための実装。
+# 先生の疑問「q-transformはphaseで結果が変わるか」を検証するための実装。
 #
 # 設計方針:
 #   1) "zero"    : GWpyのwhiten()と同じ思想。1/ASD(f)をIFFTして対称(線形位相)FIRを作る。

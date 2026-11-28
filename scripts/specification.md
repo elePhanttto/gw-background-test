@@ -98,7 +98,7 @@ About `auto-script-claude`
 
 ---
 
-About `z_test/z_t_test.py`
+About `z_t_test.py`
 
 - `auto-script-claude`でパラメータ推定+背景テストを行った結果(`campaign_all.csv`)をベースに，イベントごとの各統計量の平均値・標準偏差を調べます
 - 背景ノイズの状態(real vs gauss_est,gauss_est vs gauss)について，各統計量の平均値・標準偏差のt検定を行います
@@ -122,9 +122,18 @@ About `z_test/z_t_test.py`
 
 ---
 
-About `zure.py`
+About `auto_script_claude/zure.py`
 
 - 各窓のホワイトニング後の背景ノイズ(real,gauss_est,gauss)の分散(ホワイトノイズであればPSDを$S$として，$sigma^2 = \frac{ST}{2}$が期待される)を計算
-- この分散の比とzの分散の比(real/gauss_est)を調べる
+- この分散の比とzの分散の比(real/gauss)を調べる
 - Calculate the variance of the background noise (real, gauss_est, gauss) after whitening for each window (for white noise, where the PSD is denoted by $S$, $sigma^2 = \frac{ST}{2}$ is expected)
 - Examine the ratio of this variance to the variance of $z$ (real/gauss_est)
+
+---
+
+About `wvar_vs_moments.py`,`wvar_vs_stdzratio.py`
+
+- 各窓のホワイトニング後のノイズの分散と各統計量の相関を見る
+- `wvar_vs_stdzratio.py`については，イベントごとのノイズの分散の平均とstd(z)の比の相関も見ることができる
+- Examine the variance of noise after whitening for each window and the correlations between the various statistical measures
+- With regard to `wvar_vs_stdzratio.py`, it is also possible to examine the correlation between the mean of the event-by-event noise variance and the ratio of this to std(z)

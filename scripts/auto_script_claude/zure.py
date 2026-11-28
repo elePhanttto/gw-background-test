@@ -10,7 +10,7 @@ import json, glob
 import numpy as np, pandas as pd
 import pe_campaign as pc
 
-BANDS = [(20, 60), (60, 200), (20, 1024)]
+BANDS = [(20, 60), (60, 200), (20, 1024), (20, 150)]   # (20, 150) を追加
 
 
 def wvar(ifo):

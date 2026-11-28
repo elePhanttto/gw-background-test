@@ -44,7 +44,7 @@ def posterior_stats(outdir):
 
 
 FREE = ["chirp_mass", "mass_ratio", "luminosity_distance", "theta_jn"]
-FBAND = (30.0, 60.0)    # 信号がSNRを稼ぐ帯域で非ガウス性を平均する
+FBAND = (20.0, 150.0)    # 23行目: fp を平均する帯域    # 信号がSNRを稼ぐ帯域で非ガウス性を平均する
 N_BOOT = 4000
 
 # 背景テストの CSV (汚染窓を除いた版, PE と同じ検出器)
@@ -106,7 +106,7 @@ def background_metric(event):
                dlogL=float(np.mean(d.dlogL_exp / d.n_tiles * 1000)),
                dlogL_err=0.0)
     status = d["status"].fillna("") if "status" in d else pd.Series([""] * len(d), index=d.index)
-    ok = ~status.str.contains("unidentified")
+    ok = ~status.str.contains("unidentified") & ~status.str.contains("light-tail")
     dd, ww = d[ok], d.n_tiles[ok] / d.n_tiles[ok].sum()
     sig = (dd.fp_hi - dd.fp_lo) / (2 * 1.598)        # 89% 区間 → 1σ
     out["fp"] = float(np.sum(ww * dd.fp_mean))
@@ -254,7 +254,7 @@ def main():
     print(s[[c for c in cols if c in s]].round(3).to_string())
     if a.x == "fp" and "fp_rows_used" in s:
         print(s.groupby("event")[["fp_rows_used", "fp_rows_total"]].first()
-              .rename(columns={"fp_rows_used": "fp に使った行", "fp_rows_total": "30-60Hz の行"}))
+              .rename(columns={"fp_rows_used": "fp に使った行", "fp_rows_total": f"{FBAND[0]:.0f}-{FBAND[1]:.0f}Hz の行"}))
     # 全イベントまとめた要約 (外れ値の数と、指標が基準より悪い側にあるイベント数)
     print("\n--- パラメータごとの要約 ---")
     for k, sk in s.groupby("param", sort=False):

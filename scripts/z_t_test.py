@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-campaign_all.csv から、ノイズ条件の間 (gauss vs gauss_est, gauss_est vs real) で
+campaign_all.csv から、ノイズ条件の間 (既定 gauss vs real) で
 イベントごとの「平均」と「標準偏差」を比べる対応のある t 検定を行う。
 
 調べる量
@@ -21,6 +21,9 @@ campaign_all.csv から、ノイズ条件の間 (gauss vs gauss_est, gauss_est v
 使い方
   python z_t_test.py
   python z_t_test.py --csv campaign_all.csv --nbins 6
+  python z_t_test.py --pairs gauss:real,gauss:gauss_est,gauss_est:real   # 以前の比較も
+  python z_t_test.py --csv campaign_all_mod.csv --pairs gauss:real,gauss:real_mod,real:real_mod
+出力のファイル名には、ペアをつないだ文字列 (または --tag) が付く
 """
 import argparse
 import numpy as np
@@ -32,8 +35,9 @@ import matplotlib.pyplot as plt
 
 FREE = ["chirp_mass", "mass_ratio", "luminosity_distance", "theta_jn"]
 MIN_PAIRS = 5
-NOISES = ["gauss", "gauss_est", "real"]
-PAIRS = [("gauss", "gauss_est"), ("gauss_est", "real")]   # (前, 後)
+NOISES = ["gauss", "real"]           # main() で --pairs に合わせて上書き
+PAIRS = [("gauss", "real")]          # (前, 後)  main() で --pairs に合わせて上書き
+TAG = ""
 QUANTS = ["z", "post_std", "post_skew", "post_kurt"]          # 図の対象
 TEST_QUANTS = ["z", "err", "post_std", "post_skew", "post_kurt"]   # 検定の対象
 # err = 事後中央値 - 真値 (z の分子)。z = err / post_std なので
@@ -89,7 +93,7 @@ def plot_z_hist(table, param):
     axes[0].set_ylabel("number of events")
     axes[0].legend(); axes[1].legend()
     fig.tight_layout()
-    fig.savefig(f"test_{param}.png", dpi=150)
+    fig.savefig(f"test_{param}{TAG}.png", dpi=150)
     plt.close(fig)
 
 
@@ -108,8 +112,9 @@ def binned_median(x, y, edges):
     return map(np.array, (c, med, lo, hi))
 
 
-def plot_vs_mc(df, nbins, fname="vs_inj_chirp_mass.png"):
+def plot_vs_mc(df, nbins, fname=None):
     """行 = QUANTS, 列 = FREE。点は各ラン (薄く)、線はビンごとの中央値"""
+    fname = fname or f"vs_inj_chirp_mass{TAG}.png"
     x_all = df["inj_chirp_mass"].values
     edges = np.quantile(x_all, np.linspace(0, 1, nbins + 1))   # 各ビンのラン数がそろうよう分位点で切る
     edges[-1] += 1e-9
@@ -151,8 +156,9 @@ def plot_vs_mc(df, nbins, fname="vs_inj_chirp_mass.png"):
     plt.close(fig)
 
 
-def plot_zstd_vs_mc(df, nbins, fname="zstd_vs_inj_chirp_mass.png"):
+def plot_zstd_vs_mc(df, nbins, fname=None):
     """ビンごとの std(z) (誤差の過小評価の指標) を横軸 inj_chirp_mass で描く"""
+    fname = fname or f"zstd_vs_inj_chirp_mass{TAG}.png"
     edges = np.quantile(df["inj_chirp_mass"], np.linspace(0, 1, nbins + 1))
     edges[-1] += 1e-9
     rng = np.random.default_rng(0)
@@ -185,8 +191,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--csv", default="campaign_all.csv")
     ap.add_argument("--nbins", type=int, default=6, help="inj_chirp_mass のビン数")
+    ap.add_argument("--pairs", default="gauss:real", help="前:後 をカンマ区切り (例 gauss:real,gauss:real_mod)")
+    ap.add_argument("--tag", default=None, help="出力ファイル名に付ける文字列")
     a = ap.parse_args()
+    global PAIRS, NOISES, TAG
+    PAIRS = [tuple(x.split(":")) for x in a.pairs.split(",")]
+    NOISES = list(dict.fromkeys(n for pr in PAIRS for n in pr))
+    TAG = "_" + (a.tag or "_".join(f"{x}-{y}" for x, y in PAIRS))
     df = pd.read_csv(a.csv, encoding="utf-8")
+    df = df[df.noise.isin(NOISES)]
     # z の分子 (事後中央値 - 真値) を作る。単位はパラメータそのもの (例: chirp_mass なら太陽質量)
     for p in FREE:
         if f"post_med_{p}" in df and f"inj_{p}" in df:
@@ -260,18 +273,18 @@ def main():
     print(t2.round(4).to_string(index=False))
     print("\n=== z のばらつきの比の分解 (イベントごとの中央値; zrms = center × width) ===")
     print(t3.round(4).to_string(index=False))
-    t1.to_csv("ttest_summary.csv", index=False)
-    t3.to_csv("ttest_decompose.csv", index=False)
-    t2.to_csv("ttest_corr.csv", index=False)
+    t1.to_csv(f"ttest_summary{TAG}.csv", index=False)
+    t3.to_csv(f"ttest_decompose{TAG}.csv", index=False)
+    t2.to_csv(f"ttest_corr{TAG}.csv", index=False)
 
     # 図: inj_chirp_mass との関係
     if "inj_chirp_mass" in df:
         plot_vs_mc(df, a.nbins)
         plot_zstd_vs_mc(df, a.nbins)
-        print("\n-> vs_inj_chirp_mass.png, zstd_vs_inj_chirp_mass.png")
+        print(f"\n-> vs_inj_chirp_mass{TAG}.png, zstd_vs_inj_chirp_mass{TAG}.png")
     else:
         print("inj_chirp_mass の列が無いので図は省略")
-    print("-> test_{param}.png, ttest_summary.csv, ttest_corr.csv, ttest_decompose.csv")
+    print(f"-> test_{{param}}{TAG}.png, ttest_summary{TAG}.csv, ttest_corr{TAG}.csv, ttest_decompose{TAG}.csv")
 
 
 if __name__ == "__main__":

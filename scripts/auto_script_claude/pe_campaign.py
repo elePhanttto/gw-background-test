@@ -20,6 +20,9 @@
   python pe_campaign.py --event GW200129_065458 --window 0 --noise gauss_est
   # 3) 並列 (npool=1 を10本同時)
   for n in real gauss gauss_est; do seq 0 19 | xargs -P 10 -I{} python pe_campaign.py --event GW200129 --window {} --noise $n; done
+  # 4) PSD のオラクル補正 (注入前のノイズの白色化した分散で、帯域ごとに PSD を倍率補正)
+  #    出力は campaign_modified_PSD/{event}/{real_mod|gauss_est_mod}/w***/
+  python pe_campaign.py --event GW200129_065458 --window 0 --noise real_mod
 """
 import os
 os.environ.setdefault("OMP_NUM_THREADS", "1")
@@ -48,6 +51,9 @@ EDGE = 4.0              # ホワイトニング端で捨てる長さ [s]
 NSIG = 6.0              # ロバストσ の何倍を超えたら汚染とみなすか (ガウスなら 4096 s で誤検出 ~0.02 回)
 PAD = 1.0               # 汚染サンプルの前後に付ける余白 [s]
 EXCLUDE_EVENT = 11.0    # 本物のイベントの前後 [s]
+
+# PSD のオラクル補正に使う帯域の境界 [Hz] (各帯域で 1 つの倍率; 最も狭い 20-30 Hz でも 80 ビン)
+MOD_EDGES = [20, 30, 40, 60, 80, 100, 150, 250, 500, 1024]
 
 EVENTS = {
     "GW200129": dict(file="hdf5/L-L1_GWOSC_4KHZ_R1-1264314069-4096.hdf5",
@@ -202,6 +208,34 @@ def make_waveform_generator():
                                 reference_frequency=50.0, minimum_frequency=MIN_FREQ))
 
 
+def oracle_psd_correction(ifo, edges=MOD_EDGES):
+    """注入「前」のノイズだけを使い、帯域ごとの白色化した分散 c_b を測って PSD を S*c_b に置き換える。
+    ノイズそのものを知っている前提なので、実際の解析ではできない「オラクル補正」(改善の上限を見るため)。
+    同じノイズで自分を白色化する効果 (過剰適合) は 1/ビン数 程度 (最も狭い帯域で ~1%)。
+    返り値: {"20_30": c, ...}"""
+    f = ifo.frequency_array
+    d = ifo.strain_data.frequency_domain_strain
+    S = ifo.power_spectral_density_array.copy()
+    wf = ifo.strain_data.window_factor
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = 2 * np.abs(d) ** 2 / (S * ifo.duration * wf)
+    c = np.ones_like(f)
+    factors = {}
+    for lo, hi in zip(edges[:-1], edges[1:]):
+        band = (f >= lo) & (f < hi)
+        m = band & np.isfinite(ratio)
+        if not m.any():
+            continue
+        cb = float(ratio[m].mean())
+        c[band] = cb
+        factors[f"{lo}_{hi}"] = cb
+    psd_new = S * c
+    ok = np.isfinite(psd_new) & (psd_new > 0)
+    ifo.power_spectral_density = bilby.gw.detector.PowerSpectralDensity(
+        frequency_array=f[ok], psd_array=psd_new[ok])
+    return factors
+
+
 # ======================= 注入パラメータ =======================
 def draw_injection(priors, i):
     """窓番号 i をシードに、解析と同じ prior から自由パラメータを引く (real/gauss で共通)。"""
@@ -247,7 +281,7 @@ def get_event(event):
     return ev
 
 
-def run_one(event, i, noise, outroot="campaign"):
+def run_one(event, i, noise, outroot=None):
     ev = get_event(event)
     data = load_data(ev)
     wins, info = candidate_windows(data, ev)
@@ -260,13 +294,20 @@ def run_one(event, i, noise, outroot="campaign"):
     inj = draw_injection(priors, i)
     inj["geocent_time"] = t_c
 
+    modified = noise.endswith("_mod")
+    base = noise[:-4] if modified else noise          # real_mod -> real
+    if outroot is None:
+        outroot = "campaign_modified_PSD" if modified else "campaign"
+
     ifo_real = make_real_noise_ifo(data, ev["det"], t_c)
-    if noise == "real":
+    if base == "real":
         ifo = ifo_real
-    elif noise == "gauss_est":
+    elif base == "gauss_est":
         ifo = make_gauss_est_ifo(ifo_real, ev["det"], seed=50000 + i, t_c=t_c)
     else:
         ifo = make_gauss_noise_ifo_like(ifo_real, ev["det"], seed=50000 + i)
+    # 補正は必ず注入の前に (信号のパワーを含めないため)。シードが同じなのでノイズは元の PE と同一
+    psd_factors = oracle_psd_correction(ifo) if modified else None
 
     wg = make_waveform_generator()
     ifos = bilby.gw.detector.InterferometerList([ifo])
@@ -290,6 +331,8 @@ def run_one(event, i, noise, outroot="campaign"):
                 t_minus_event=t_win - ev["t_event"], optimal_snr=snr,
                 injection={k: inj[k] for k in FREE},
                 contamination=dict(n_windows=info["n_windows"], n_hit=info["n_hit"]))
+    if psd_factors is not None:
+        summ["psd_factors"] = psd_factors
     summ.update(summarize(result, inj))
     with open(f"{outdir}/summary.json", "w") as f:
         json.dump(summ, f, indent=1)
@@ -412,8 +455,9 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--event", required=True)
     ap.add_argument("--window", type=int)
-    ap.add_argument("--noise", choices=["real", "gauss", "gauss_est"])
-    ap.add_argument("--outroot", default="campaign")
+    ap.add_argument("--noise", choices=["real", "gauss", "gauss_est", "real_mod", "gauss_est_mod", "gauss_mod"])
+    ap.add_argument("--outroot", default=None,
+                    help="既定: campaign (補正なし) / campaign_modified_PSD (*_mod)")
     ap.add_argument("--list", action="store_true", help="窓と汚染率を表示して終了")
     ap.add_argument("--survey", type=int, default=0, help="SNR分布の下見 (個数)")
     ap.add_argument("--autoprior", type=int, default=0, help="dL prior を自動調整 (下見の個数)")
